@@ -25,7 +25,10 @@ func registerResources(s *mcp.Server) {
 			MIMEType:    "application/json",
 		},
 		func(_ context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
-			body, _ := json.Marshal(map[string]any{"domains": available})
+			body, err := json.Marshal(map[string]any{"domains": available})
+			if err != nil {
+				return nil, fmt.Errorf("marshal spec index: %w", err)
+			}
 			return &mcp.ReadResourceResult{
 				Contents: []*mcp.ResourceContents{{
 					URI:      req.Params.URI,

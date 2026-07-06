@@ -17,32 +17,31 @@ import (
 	"unicode/utf8"
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
+	"github.com/eclipse/paho.mqtt.golang/packets"
 )
 
 const (
 	DefaultUsername = "oauthtoken"
 	DefaultAuthMode = AuthModeJWTPassthrough
 
-	CodeMissingBearer           = "missing_bearer"
-	CodeInvalidTopicFilter      = "invalid_topic_filter"
-	CodeInvalidArgument         = "invalid_argument"
-	CodeTLSConfigError          = "tls_config_error"
-	CodeTLSHandshakeFailed      = "tls_handshake_failed"
-	CodeBusUnavailable          = "bus_unavailable"
-	CodeMQTTAuthFailed          = "mqtt_auth_failed"
-	CodeTopicACLDenied          = "topic_acl_denied"
-	CodeMQTTAuthorizationFailed = "mqtt_authorization_failed"
-	CodeMQTTSubscribeFailed     = "mqtt_subscribe_failed"
-	CodeMQTTAdmissionLimited    = "mqtt_admission_limited"
-	CodeInternalError           = "internal_error"
+	CodeMissingBearer        = "missing_bearer"
+	CodeInvalidTopicFilter   = "invalid_topic_filter"
+	CodeInvalidArgument      = "invalid_argument"
+	CodeTLSConfigError       = "tls_config_error"
+	CodeBusUnavailable       = "bus_unavailable"
+	CodeMQTTAuthFailed       = "mqtt_auth_failed"
+	CodeTopicACLDenied       = "topic_acl_denied"
+	CodeMQTTAdmissionLimited = "mqtt_admission_limited"
+	CodeInternalError        = "internal_error"
 )
 
 const (
-	StoppedMaxMessages    = "max_messages"
-	StoppedMaxDuration    = "max_duration"
-	StoppedRetainedIdle   = "retained_idle"
-	StoppedCallerCancel   = "caller_cancelled"
-	StoppedResultTooLarge = "result_too_large"
+	StoppedMaxMessages      = "max_messages"
+	StoppedMaxDuration      = "max_duration"
+	StoppedRetainedIdle     = "retained_idle"
+	StoppedRetainedComplete = "retained_complete"
+	StoppedCallerCancel     = "caller_cancelled"
+	StoppedResultTooLarge   = "result_too_large"
 )
 
 type AuthMode string
@@ -162,6 +161,13 @@ func configureClientAuth(opts *mqtt.ClientOptions, cfg Config, bearer string) er
 	return nil
 }
 
+// retainedDrainWindow bounds how long retained-only collection waits for the
+// broker's initial retained burst to go quiet. It is only a fallback: the
+// normal end-of-burst signal is the first live (non-retained) message, since
+// the broker delivers all retained messages first. MQTT defines no
+// end-of-retained marker, so this window is best-effort, not a guarantee.
+const retainedDrainWindow = 750 * time.Millisecond
+
 // Collect opens a one-shot MQTT connection, subscribes to topicFilter, and
 // returns up to maxMessages messages or until maxDuration elapses. The caller's
 // bearer is passed as the MQTT password in jwt_passthrough mode; noauth mode
@@ -243,6 +249,14 @@ func Collect(
 			return
 		}
 		msg := convertMessage(m)
+		if retainedOnly && !msg.Retained {
+			// Retained messages are delivered first, as a burst, immediately
+			// after subscribe; the first live (non-retained) message therefore
+			// marks the end of that burst. Stop now, without keeping this live
+			// message, and report the retained read as complete.
+			finish(StoppedRetainedComplete)
+			return
+		}
 		nextBytes := resultBytes + len(msg.Topic) + len(msg.Payload)
 		if cfg.MaxResultBytes > 0 && nextBytes > cfg.MaxResultBytes {
 			truncated = true
@@ -281,7 +295,7 @@ func Collect(
 
 	var idle *time.Timer
 	if retainedOnly {
-		idle = time.NewTimer(750 * time.Millisecond)
+		idle = time.NewTimer(retainedDrainWindow)
 		defer idle.Stop()
 	}
 
@@ -312,21 +326,22 @@ func Collect(
 			mu.Unlock()
 			return out, nil
 		case <-messageSeen:
-			// Only relevant in retained-only mode:
-			// Checks if no new messages have been received in the last 750ms.
-			// Resets idle timer to 750ms.
+			// Retained-only fallback: a retained message just arrived, so restart
+			// the quiet-window timer. This only bounds how long we wait for the
+			// retained burst to drain when no live message arrives to mark its end.
 			if idle != nil {
 				if !idle.Stop() {
 					select {
-					case <-idle.C: // drains stale timer channel to prevent premature expiration.
+					case <-idle.C: // drain a stale tick to avoid a premature fire
 					default:
 					}
 				}
-				idle.Reset(750 * time.Millisecond) // reset idle timer
+				idle.Reset(retainedDrainWindow)
 			}
 		case <-idleC:
-			// Only relevant in retained-only mode:
-			// Finish reading retained messages after 750ms of inactivity.
+			// Retained-only fallback: no retained message arrived for
+			// retainedDrainWindow and no live message marked the end of the
+			// burst. Best-effort stop.
 			mu.Lock()
 			finish(StoppedRetainedIdle)
 			out.Messages = append([]Message(nil), messages...)
@@ -419,30 +434,25 @@ func convertMessage(m mqtt.Message) Message {
 	}
 }
 
+// classifyConnectError maps a paho connect error to a BusError. The broker
+// surfaces credential rejection as a typed sentinel (packets.ConnErrors,
+// wrapped with %w), so we match it with errors.Is. Everything else — TLS
+// handshake, DNS, refused, timeout — means "couldn't reach the broker" and
+// collapses to bus_unavailable; the caller reacts the same way to all of them.
 func classifyConnectError(err error) error {
-	msg := strings.ToLower(err.Error())
-	switch {
-	case looksTLS(msg):
-		return &BusError{Code: CodeTLSHandshakeFailed, Message: "mqtt TLS handshake failed", Err: err}
-	case looksAuth(msg):
-		return &BusError{Code: CodeMQTTAuthFailed, Message: "mqtt broker rejected OAuth2 credentials", Err: err}
-	case looksUnavailable(msg):
-		return &BusError{Code: CodeBusUnavailable, Message: "mqtt broker unavailable", Err: err}
-	default:
-		return &BusError{Code: CodeBusUnavailable, Message: "mqtt connect failed", Err: err}
+	if errors.Is(err, packets.ErrorRefusedNotAuthorised) ||
+		errors.Is(err, packets.ErrorRefusedBadUsernameOrPassword) {
+		return &BusError{Code: CodeMQTTAuthFailed, Message: "mqtt broker rejected credentials", Err: err}
 	}
+	return &BusError{Code: CodeBusUnavailable, Message: "mqtt connect failed", Err: err}
 }
 
+// classifySubscribeError maps a subscribe token error to a BusError. A token
+// error here is a transport-level failure (the connection dropped or timed out),
+// so it collapses to bus_unavailable. Topic-level permission is not reported this
+// way: the broker signals ACL denial via the SUBACK code (classifySubscribeResultCode).
 func classifySubscribeError(topic string, err error) error {
-	msg := strings.ToLower(err.Error())
-	switch {
-	case looksAuth(msg):
-		return &BusError{Code: CodeTopicACLDenied, Message: fmt.Sprintf("mqtt subscribe %q denied by broker ACL", topic), Err: err}
-	case looksUnavailable(msg):
-		return &BusError{Code: CodeBusUnavailable, Message: fmt.Sprintf("mqtt subscribe %q failed because broker is unavailable", topic), Err: err}
-	default:
-		return &BusError{Code: CodeMQTTSubscribeFailed, Message: fmt.Sprintf("mqtt subscribe %q failed", topic), Err: err}
-	}
+	return &BusError{Code: CodeBusUnavailable, Message: fmt.Sprintf("mqtt subscribe %q failed", topic), Err: err}
 }
 
 func classifySubscribeResult(topic string, tok mqtt.Token) error {
@@ -456,7 +466,7 @@ func classifySubscribeResult(topic string, tok mqtt.Token) error {
 func classifySubscribeResultCode(topic string, result map[string]byte) error {
 	code, ok := result[topic]
 	if !ok {
-		return &BusError{Code: CodeMQTTSubscribeFailed, Message: fmt.Sprintf("mqtt subscribe %q returned no broker result", topic)}
+		return &BusError{Code: CodeInternalError, Message: fmt.Sprintf("mqtt subscribe %q returned no broker result", topic)}
 	}
 	switch code {
 	case 0, 1, 2:
@@ -464,38 +474,6 @@ func classifySubscribeResultCode(topic string, result map[string]byte) error {
 	case 0x80:
 		return &BusError{Code: CodeTopicACLDenied, Message: fmt.Sprintf("mqtt subscribe %q denied by broker ACL", topic)}
 	default:
-		return &BusError{Code: CodeMQTTSubscribeFailed, Message: fmt.Sprintf("mqtt subscribe %q returned invalid SUBACK code 0x%02x", topic, code)}
+		return &BusError{Code: CodeInternalError, Message: fmt.Sprintf("mqtt subscribe %q returned invalid SUBACK code 0x%02x", topic, code)}
 	}
-}
-
-func looksAuth(msg string) bool {
-	return strings.Contains(msg, "not authorized") ||
-		strings.Contains(msg, "not authorised") ||
-		strings.Contains(msg, "unauthorized") ||
-		strings.Contains(msg, "unauthorised") ||
-		strings.Contains(msg, "bad user") ||
-		strings.Contains(msg, "username") ||
-		strings.Contains(msg, "password") ||
-		strings.Contains(msg, "authentication") ||
-		strings.Contains(msg, "authorization") ||
-		strings.Contains(msg, "permission") ||
-		strings.Contains(msg, "acl") ||
-		strings.Contains(msg, "forbidden")
-}
-
-func looksTLS(msg string) bool {
-	return strings.Contains(msg, "tls") ||
-		strings.Contains(msg, "x509") ||
-		strings.Contains(msg, "certificate") ||
-		strings.Contains(msg, "unknown authority")
-}
-
-func looksUnavailable(msg string) bool {
-	return strings.Contains(msg, "connection refused") ||
-		strings.Contains(msg, "no such host") ||
-		strings.Contains(msg, "i/o timeout") ||
-		strings.Contains(msg, "network") ||
-		strings.Contains(msg, "timeout") ||
-		strings.Contains(msg, "eof") ||
-		strings.Contains(msg, "broken pipe")
 }

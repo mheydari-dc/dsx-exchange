@@ -66,7 +66,7 @@ func TestDeployedBusE2EDeniedTopic(t *testing.T) {
 		t.Fatalf("denied topic unexpectedly succeeded")
 	}
 	switch ErrorCode(err) {
-	case CodeTopicACLDenied, CodeMQTTAuthorizationFailed, CodeMQTTAuthFailed, CodeMQTTSubscribeFailed:
+	case CodeTopicACLDenied, CodeMQTTAuthFailed, CodeBusUnavailable:
 	default:
 		t.Fatalf("denied topic returned code %q, want auth/subscription failure: %v", ErrorCode(err), err)
 	}

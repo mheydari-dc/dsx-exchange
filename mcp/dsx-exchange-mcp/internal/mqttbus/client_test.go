@@ -5,10 +5,12 @@ package mqttbus
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
+	"github.com/eclipse/paho.mqtt.golang/packets"
 )
 
 func TestValidateTopicFilter(t *testing.T) {
@@ -113,9 +115,11 @@ func TestClassifyConnectError(t *testing.T) {
 		err  error
 		code string
 	}{
-		{name: "auth", err: errors.New("not authorized"), code: CodeMQTTAuthFailed},
-		{name: "tls", err: errors.New("x509: certificate signed by unknown authority"), code: CodeTLSHandshakeFailed},
-		{name: "unavailable", err: errors.New("connection refused"), code: CodeBusUnavailable},
+		{name: "not authorised", err: packets.ErrorRefusedNotAuthorised, code: CodeMQTTAuthFailed},
+		{name: "bad credentials", err: packets.ErrorRefusedBadUsernameOrPassword, code: CodeMQTTAuthFailed},
+		{name: "wrapped auth sentinel", err: fmt.Errorf("connect failed: %w", packets.ErrorRefusedNotAuthorised), code: CodeMQTTAuthFailed},
+		{name: "tls collapses to unavailable", err: errors.New("x509: certificate signed by unknown authority"), code: CodeBusUnavailable},
+		{name: "network collapses to unavailable", err: errors.New("connection refused"), code: CodeBusUnavailable},
 	}
 
 	for _, tt := range tests {
@@ -136,8 +140,8 @@ func TestClassifySubscribeResult(t *testing.T) {
 	}{
 		{name: "granted qos 0", results: map[string]byte{"BMS/#": 0}},
 		{name: "denied", results: map[string]byte{"BMS/#": 0x80}, want: CodeTopicACLDenied},
-		{name: "missing result", results: map[string]byte{}, want: CodeMQTTSubscribeFailed},
-		{name: "invalid code", results: map[string]byte{"BMS/#": 0x81}, want: CodeMQTTSubscribeFailed},
+		{name: "missing result", results: map[string]byte{}, want: CodeInternalError},
+		{name: "invalid code", results: map[string]byte{"BMS/#": 0x81}, want: CodeInternalError},
 	}
 
 	for _, tt := range tests {

@@ -90,27 +90,27 @@ func registerTools(s *mcp.Server, cfg Config) {
 		},
 		Name:        toolSubscribe,
 		Annotations: readOnlyOpenWorldAnnotations("Bounded MQTT subscribe"),
-		Description: "Background-friendly bounded MQTT subscribe. Any MCP client planning to call " +
-			"this tool should default to its nonblocking background-agent/subagent/task " +
-			"mechanism when available, including when the user asks to get, fetch, read, " +
-			"or sample live values and the agent infers that a subscription is needed. " +
-			"The user does not need to explicitly ask for a background agent. Some clients " +
-			"block active chat while a direct long-running tools/call is in flight. Use " +
-			"direct foreground calls only for explicitly short/inline probes. Do not shell " +
-			"out to mosquitto_sub. " +
-			"The call may take up to max_duration_s. " +
-			"Use this for BMS Value channels under " +
-			"BMS/v1/PUB/Value/{objectType}/{pointType}/{tagPath}. Good discovery filters are " +
-			"BMS/v1/PUB/Value/# and BMS/v1/PUB/Value/Rack/RackLiquidIsolationStatus/#. " +
-			"This is a finite server request: one temporary MQTT client, subscribe, collect until " +
-			"max_messages or max_duration_s, disconnect, return bounded results. Prefer " +
-			"max_duration_s=30 and max_messages=100 unless the deployment documents a higher cap. " +
-			"Repeat the call for ongoing sampling; this does not keep MQTT open after the window ends. " +
-			"If background execution is unavailable, use short windows and repeat. " +
-			"Consult dsx-exchange://specs/* before inventing topic segments such as Data or Telemetry. " +
-			"In jwt_passthrough mode, the caller bearer is passed to MQTT as the configured OAuth " +
-			"username/password=<bearer>; in noauth mode, no MQTT username/password is sent. " +
-			"DSX Exchange auth-callout enforces token validity, anonymous fallback, and topic ACLs.",
+		Description: `Background-friendly bounded MQTT subscribe. Any MCP client planning to call
+this tool should default to its nonblocking background-agent/subagent/task
+mechanism when available, including when the user asks to get, fetch, read,
+or sample live values and the agent infers that a subscription is needed.
+The user does not need to explicitly ask for a background agent. Some clients
+block active chat while a direct long-running tools/call is in flight. Use
+direct foreground calls only for explicitly short/inline probes. Do not shell
+out to mosquitto_sub.
+The call may take up to max_duration_s.
+Use this for BMS Value channels under
+BMS/v1/PUB/Value/{objectType}/{pointType}/{tagPath}. Good discovery filters are
+BMS/v1/PUB/Value/# and BMS/v1/PUB/Value/Rack/RackLiquidIsolationStatus/#.
+This is a finite server request: one temporary MQTT client, subscribe, collect until
+max_messages or max_duration_s, disconnect, return bounded results. Prefer
+max_duration_s=30 and max_messages=100 unless the deployment documents a higher cap.
+Repeat the call for ongoing sampling; this does not keep MQTT open after the window ends.
+If background execution is unavailable, use short windows and repeat.
+Consult dsx-exchange://specs/* before inventing topic segments such as Data or Telemetry.
+In jwt_passthrough mode, the caller bearer is passed to MQTT as the configured OAuth
+username/password=<bearer>; in noauth mode, no MQTT username/password is sent.
+DSX Exchange auth-callout enforces token validity, anonymous fallback, and topic ACLs.`,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in subscribeInput) (*mcp.CallToolResult, collectOutput, error) {
 		maxMessages := in.MaxMessages
 		durationS := in.MaxDurationS
@@ -120,13 +120,13 @@ func registerTools(s *mcp.Server, cfg Config) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        toolReadRetained,
 		Annotations: readOnlyOpenWorldAnnotations("Read retained MQTT messages"),
-		Description: "Read currently-retained messages on a DSX Exchange MQTT topic filter. " +
-			"For BMS, use this for retained Metadata topics, for example BMS/v1/PUB/Metadata/#. " +
-			"Use the returned metadata to decide which related /Value/ topics to sample with dsx_exchange_subscribe. " +
-			"Do not use this tool for BMS live Value channels; " +
-			"a zero-count retained_idle result means no retained messages matched that filter. " +
-			"In jwt_passthrough mode, the caller bearer is passed to MQTT as the configured OAuth " +
-			"username/password=<bearer>; in noauth mode, no MQTT username/password is sent.",
+		Description: `Read currently-retained messages on a DSX Exchange MQTT topic filter.
+For BMS, use this for retained Metadata topics, for example BMS/v1/PUB/Metadata/#.
+Use the returned metadata to decide which related /Value/ topics to sample with dsx_exchange_subscribe.
+Do not use this tool for BMS live Value channels;
+a zero-count retained_idle result means no retained messages matched that filter.
+In jwt_passthrough mode, the caller bearer is passed to MQTT as the configured OAuth
+username/password=<bearer>; in noauth mode, no MQTT username/password is sent.`,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in readRetainedInput) (*mcp.CallToolResult, collectOutput, error) {
 		return collectTool(ctx, cfg, toolReadRetained, in.TopicFilter, in.MaxMessages, cfg.DefaultDurationS, true)
 	})
@@ -134,10 +134,10 @@ func registerTools(s *mcp.Server, cfg Config) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        toolDescribeTopic,
 		Annotations: readOnlyClosedWorldAnnotations("Describe Exchange schema topic"),
-		Description: "Schema Exploration: describe the AsyncAPI channel matching a DSX Exchange topic filter. " +
-			"Returns the schema channel, payload shape, retained/live behavior, examples, and related metadata/value topics. " +
-			"Use this before subscribing when the caller knows roughly which MQTT path they want but needs schema context. " +
-			"If no embedded AsyncAPI channel matches the filter, this returns a schema_no_match tool error; retry discovery with dsx_exchange_find_topics before using broker-backed tools.",
+		Description: `Schema Exploration: describe the AsyncAPI channel matching a DSX Exchange topic filter.
+Returns the schema channel, payload shape, retained/live behavior, examples, and related metadata/value topics.
+Use this before subscribing when the caller knows roughly which MQTT path they want but needs schema context.
+If no embedded AsyncAPI channel matches the filter, this returns a schema_no_match tool error; retry discovery with dsx_exchange_find_topics before using broker-backed tools.`,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in describeTopicInput) (*mcp.CallToolResult, describeTopicOutput, error) {
 		return describeTopicTool(ctx, in)
 	})
@@ -145,9 +145,9 @@ func registerTools(s *mcp.Server, cfg Config) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        toolFindTopics,
 		Annotations: readOnlyClosedWorldAnnotations("Find Exchange topics"),
-		Description: "Schema Exploration: find AsyncAPI-derived DSX Exchange MQTT topic filters by domain, text query, role, object type, point type, or operation action. " +
-			"Use this before starting a long-running subscription when the caller describes a domain or signal but does not know the raw MQTT topic path. " +
-			"Returned topic filters still require broker ACL approval when used by MQTT tools.",
+		Description: `Schema Exploration: find AsyncAPI-derived DSX Exchange MQTT topic filters by domain, text query, role, object type, point type, or operation action.
+Use this before starting a long-running subscription when the caller describes a domain or signal but does not know the raw MQTT topic path.
+Returned topic filters still require broker ACL approval when used by MQTT tools.`,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in findTopicsInput) (*mcp.CallToolResult, findTopicsOutput, error) {
 		return findTopicsTool(ctx, cfg, in)
 	})
@@ -186,7 +186,10 @@ func describeTopicTool(ctx context.Context, in describeTopicInput) (*mcp.CallToo
 		Count:       len(matches),
 		Matches:     matches,
 	}
-	raw, _ := json.Marshal(out)
+	raw, err := json.Marshal(out)
+	if err != nil {
+		return describeTopicError(mqttbus.CodeInternalError, fmt.Sprintf("marshal describe result: %v", err))
+	}
 	slog.Info("schema topic description",
 		"audit", true,
 		"tool", toolDescribeTopic,
@@ -208,7 +211,10 @@ func describeTopicError(code, message string) (*mcp.CallToolResult, describeTopi
 		code = mqttbus.CodeInternalError
 	}
 	body := structuredError{Error: errorBody{Code: code, Message: message}}
-	raw, _ := json.Marshal(body)
+	raw, err := json.Marshal(body)
+	if err != nil {
+		raw = []byte(`{"error":{"code":"internal_error","message":"failed to encode error response"}}`)
+	}
 	return &mcp.CallToolResult{
 		IsError: true,
 		Content: []mcp.Content{&mcp.TextContent{Text: string(raw)}},
@@ -237,7 +243,10 @@ func findTopicsTool(ctx context.Context, cfg Config, in findTopicsInput) (*mcp.C
 		Count:   len(matches),
 		Matches: matches,
 	}
-	raw, _ := json.Marshal(out)
+	raw, err := json.Marshal(out)
+	if err != nil {
+		return findTopicsError(mqttbus.CodeInternalError, fmt.Sprintf("marshal find result: %v", err))
+	}
 	slog.Info("schema topic search",
 		"audit", true,
 		"tool", toolFindTopics,
@@ -263,7 +272,10 @@ func findTopicsError(code, message string) (*mcp.CallToolResult, findTopicsOutpu
 		code = mqttbus.CodeInternalError
 	}
 	body := structuredError{Error: errorBody{Code: code, Message: message}}
-	raw, _ := json.Marshal(body)
+	raw, err := json.Marshal(body)
+	if err != nil {
+		raw = []byte(`{"error":{"code":"internal_error","message":"failed to encode error response"}}`)
+	}
 	return &mcp.CallToolResult{
 		IsError: true,
 		Content: []mcp.Content{&mcp.TextContent{Text: string(raw)}},
@@ -322,14 +334,23 @@ func finishTool(
 
 	if err != nil {
 		body := structuredError{Error: errorBody{Code: code, Message: publicMessage(err), RetryAfterSeconds: retryAfterSeconds(err)}}
-		raw, _ := json.Marshal(body)
+		raw, mErr := json.Marshal(body)
+		if mErr != nil {
+			raw = []byte(`{"error":{"code":"internal_error","message":"failed to encode error response"}}`)
+		}
 		return &mcp.CallToolResult{
 			IsError: true,
 			Content: []mcp.Content{&mcp.TextContent{Text: string(raw)}},
 		}, collectOutput{}, nil
 	}
 
-	raw, _ := json.Marshal(out)
+	raw, mErr := json.Marshal(out)
+	if mErr != nil {
+		return &mcp.CallToolResult{
+			IsError: true,
+			Content: []mcp.Content{&mcp.TextContent{Text: `{"error":{"code":"internal_error","message":"failed to encode result"}}`}},
+		}, collectOutput{}, nil
+	}
 	return &mcp.CallToolResult{
 		Content: []mcp.Content{
 			&mcp.TextContent{Text: fmt.Sprintf("collected %d messages", out.Count)},
